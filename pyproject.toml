@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=42", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shack-semantic-cache"
+version = "0.1.0"
+description = "MCP server that caches tool-call results in a local SQLite database, using argument canonicalization so semantically equivalent inputs collide into the same cache entry."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Vlad Bordei", email = "bordeivlad@gmail.com" }]
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+shack-semantic-cache = "shack_semantic_cache.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["shack_semantic_cache*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
