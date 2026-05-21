@@ -1,4 +1,9 @@
-"""SQLite persistence layer for the semantic cache."""
+"""SQLite persistence layer for the semantic cache.
+
+All writes are committed immediately so that a clean shutdown cannot lose data.
+The schema uses an ``ON CONFLICT ... DO UPDATE`` upsert so re-caching the same
+``(tool_name, canon_key)`` pair simply refreshes the stored value and TTL.
+"""
 
 from __future__ import annotations
 
@@ -8,10 +13,16 @@ from typing import Any, Optional
 
 
 def unix_now() -> int:
+    """Return the current Unix timestamp as a whole-second integer."""
     return int(time.time())
 
 
 def init_db(conn: sqlite3.Connection) -> None:
+    """Create tables and indexes required by the cache, if they do not exist.
+
+    Safe to call on an already-initialized database — all statements are
+    ``CREATE ... IF NOT EXISTS``.
+    """
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS cache_entries (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -42,6 +53,19 @@ def db_put(
     embedding_str: Optional[str],
     expires_at: Optional[int],
 ) -> None:
+    """Insert or replace a cache entry.
+
+    If a row already exists for ``(tool_name, canon_key)`` it is updated
+    in-place so the unique index is never violated.
+
+    Args:
+        conn: Open SQLite connection.
+        tool_name: Logical name of the cached tool.
+        canon_key: Canonical JSON key produced by :func:`canonicalize_args`.
+        result_str: JSON-serialized tool result.
+        embedding_str: JSON-serialized float vector, or ``None``.
+        expires_at: Unix timestamp after which the entry is invisible, or ``None`` for no expiry.
+    """
     now = unix_now()
     conn.execute(
         """
@@ -64,6 +88,10 @@ def db_lookup_exact(
     tool_name: str,
     canon_key: str,
 ) -> Optional[str]:
+    """Return the raw result string for an exact key match, or ``None`` on miss or expiry.
+
+    The query excludes any entry whose ``expires_at`` is in the past.
+    """
     now = unix_now()
     row = conn.execute(
         """
@@ -78,6 +106,7 @@ def db_lookup_exact(
 
 
 def db_count_active(conn: sqlite3.Connection) -> int:
+    """Return the number of non-expired entries across all tools."""
     row = conn.execute(
         "SELECT COUNT(*) FROM cache_entries WHERE expires_at IS NULL OR expires_at > ?",
         (unix_now(),),
@@ -86,6 +115,15 @@ def db_count_active(conn: sqlite3.Connection) -> int:
 
 
 def db_clear(conn: sqlite3.Connection, tool_name: Optional[str]) -> int:
+    """Delete cache entries and return the number of rows removed.
+
+    Args:
+        conn: Open SQLite connection.
+        tool_name: If given, delete only entries for this tool; otherwise delete all.
+
+    Returns:
+        Number of rows deleted.
+    """
     if tool_name:
         cur = conn.execute(
             "DELETE FROM cache_entries WHERE tool_name = ?", (tool_name,)
@@ -100,7 +138,10 @@ def db_all_with_embeddings(
     conn: sqlite3.Connection,
     tool_name: str,
 ) -> list[tuple[str, str]]:
-    """Return (result, embedding_json) for entries that have an embedding stored."""
+    """Return ``(result_str, embedding_json)`` for non-expired entries that have an embedding.
+
+    Used by the similarity-lookup path to load candidates for cosine scoring.
+    """
     now = unix_now()
     rows = conn.execute(
         """

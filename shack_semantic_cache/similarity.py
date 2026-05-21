@@ -1,4 +1,9 @@
-"""Cosine-similarity helpers and optional embedding fetching."""
+"""Cosine-similarity helpers and optional embedding fetching.
+
+The embedding path is entirely optional.  When no ``--embed-url`` is configured
+the server falls back to exact key matching only, and none of the code in this
+module is called.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +16,18 @@ from typing import Optional
 
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:
+    """Compute the cosine similarity between two vectors.
+
+    Returns ``0.0`` for mismatched lengths, empty inputs, or zero-norm vectors
+    so that callers never receive a ``NaN`` or division-by-zero exception.
+
+    Args:
+        a: First float vector.
+        b: Second float vector (must have the same length as *a*).
+
+    Returns:
+        A value in [-1.0, 1.0], or 0.0 on degenerate input.
+    """
     if len(a) != len(b) or not a:
         return 0.0
     dot = sum(x * y for x, y in zip(a, b))
@@ -24,8 +41,19 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
 def fetch_embedding(api_url: str, model: str, text: str) -> Optional[list[float]]:
     """Call an external HTTP endpoint to get a float embedding vector.
 
-    Returns None on any error so callers degrade gracefully.
-    Supports both Ollama-style (prompt) and OpenAI-style (input) payloads.
+    Supports both Ollama-style (``{"prompt": ...}``) and OpenAI-style
+    (``{"input": ...}``) request payloads, selected by inspecting *api_url*.
+
+    Returns ``None`` on any network or parsing error so callers degrade
+    gracefully without raising.
+
+    Args:
+        api_url: Full URL of the embeddings endpoint.
+        model: Model name to include in the request body.
+        text: The text to embed.
+
+    Returns:
+        A non-empty list of floats on success, or ``None`` on failure.
     """
     if "openai.com" in api_url or "/v1/" in api_url:
         payload = {"model": model, "input": text}
@@ -69,7 +97,24 @@ def find_similarity_match(
     query_emb: list[float],
     threshold: float,
 ) -> Optional[str]:
-    """Find the best similarity match among (result, embedding_json) pairs."""
+    """Find the highest-scoring similarity match among candidate cache rows.
+
+    Iterates over ``(result_str, embedding_json)`` pairs, parses each stored
+    embedding, and returns the result string whose embedding has the highest
+    cosine similarity to *query_emb* — provided that similarity meets or
+    exceeds *threshold*.
+
+    Rows with unparseable embeddings are silently skipped.
+
+    Args:
+        rows: Sequence of ``(result_str, embedding_json)`` tuples from the DB.
+        query_emb: The embedding of the lookup query.
+        threshold: Minimum cosine similarity required for a match.
+
+    Returns:
+        The best-matching result string, or ``None`` if no candidate clears
+        the threshold.
+    """
     best_sim = -1.0
     best_result: Optional[str] = None
 
